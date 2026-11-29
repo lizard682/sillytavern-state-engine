@@ -90,7 +90,7 @@ const DEFAULT_TIME_TEMPLATE = [
     '更新条目放在最尾端。',
 ].join('\n');
 
-let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, globalDecks: [] };
+let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiTemplateCustom: false, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeTemplateCustom: false, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, globalDecks: [] };
 /** 合集数据改动过、还没写进角色卡。勾了「导出时自动带上」时，导出那一刻才真正写。 */
 let cardSyncDirty = false;
 let selectedDeckId = null;
@@ -2291,6 +2291,10 @@ function refreshPanelLight() {
     if (!root || !store) {
         return;
     }
+    // 面板没开的时候，构建侧栏/刷新编辑器都是白花力气，直接把开销省掉。
+    if (!root.classList.contains('openDrawer')) {
+        return;
+    }
     const deck = store.decks.find((item) => item.id === selectedDeckId) || store.decks[0];
     if (deck) {
         syncEditor(deck);
@@ -3238,9 +3242,13 @@ function renderEditor(store) {
     }
 }
 
-function renderPanel() {
+function renderPanel(force = false) {
     const root = document.getElementById(PANEL_ID);
     if (!root) {
+        return;
+    }
+    // 面板关着就别重建 DOM：几百个条目重建一次，用户看不见，但页面会卡。
+    if (!force && !root.classList.contains('openDrawer')) {
         return;
     }
     const store = getStore();
@@ -3768,6 +3776,7 @@ function bindPanelEvents() {
 
     root.querySelector('#se-ai-template')?.addEventListener('change', (event) => {
         settings.aiTemplate = event.target.value || DEFAULT_AI_TEMPLATE;
+        settings.aiTemplateCustom = true;
         saveSettings();
         refreshInjections();
         toast('success', 'AI 判定提示词已保存');
@@ -3783,6 +3792,7 @@ function bindPanelEvents() {
 
     root.querySelector('#se-time-template')?.addEventListener('change', (event) => {
         settings.timeTemplate = event.target.value || DEFAULT_TIME_TEMPLATE;
+        settings.timeTemplateCustom = true;
         saveSettings();
         refreshInjections();
         toast('success', '时间提示已保存');
@@ -3871,15 +3881,17 @@ function bindPanelEvents() {
             renderCardHint();
         } else if (action === 'reset-ai-template') {
             settings.aiTemplate = DEFAULT_AI_TEMPLATE;
+            settings.aiTemplateCustom = false;
             saveSettings();
             refreshInjections();
-            renderPanel();
+            renderPanel(true);
             toast('success', 'AI 判定模板已恢复默认');
         } else if (action === 'reset-time-template') {
             settings.timeTemplate = DEFAULT_TIME_TEMPLATE;
+            settings.timeTemplateCustom = false;
             saveSettings();
             refreshInjections();
-            renderPanel();
+            renderPanel(true);
             toast('success', '时间提示已恢复默认');
         } else if (action === 'export-guide') {
             exportAiGuide();
@@ -4410,20 +4422,22 @@ export async function init() {
         } catch (error) {
             /* 缓存坏了就忽略 */
         }
-        // 老版本默认模板（没改过的）跟着升级；用户自己改过的保留。
+        // 老版本默认模板（没改过的）跟着升级；用户自己改过的一律保留。
         const tplText = typeof settings.aiTemplate === 'string' ? settings.aiTemplate : '';
         const legacyTemplate = tplText.includes('可以申请的清单（下面会写清每份清单现在停在哪')
             || tplText.includes('可以申请的清单如下：')
             || (tplText.includes('停止和申请的标记要一同输出') && !tplText.includes('注意！'));
-        if (!settings.aiTemplate || legacyTemplate) {
+        if (!settings.aiTemplate || (legacyTemplate && settings.aiTemplateCustom !== true)) {
             settings.aiTemplate = DEFAULT_AI_TEMPLATE;
+            settings.aiTemplateCustom = false;
         }
         const timeTplText = typeof settings.timeTemplate === 'string' ? settings.timeTemplate : '';
         const legacyTimeTemplate = timeTplText.includes('如果这一轮剧情确实跨到了新的一天')
             || timeTplText.includes('照这张卡已有的变量更新格式')
             || (timeTplText.includes('依据故事发展') && !timeTplText.includes('{{time}}'));
-        if (!settings.timeTemplate || legacyTimeTemplate) {
+        if (!settings.timeTemplate || (legacyTimeTemplate && settings.timeTemplateCustom !== true)) {
             settings.timeTemplate = DEFAULT_TIME_TEMPLATE;
+            settings.timeTemplateCustom = false;
         }
         if (!Number.isFinite(Number(settings.aiDepth))) {
             settings.aiDepth = 4;
