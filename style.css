@@ -1194,6 +1194,27 @@
     pointer-events: none;
 }
 
+/* 有新版本时才出现的按钮：用强调色描边，别跟「新建合集」混成一样。 */
+#state-engine-panel .se-update-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeQuoteColor, #d9a94a);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #d9a94a) 12%, transparent);
+    color: var(--SmartThemeQuoteColor, #d9a94a);
+    font-size: 13px;
+    padding: 5px 12px;
+    min-height: 30px;
+}
+
+#state-engine-panel .se-update-btn:hover {
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #d9a94a) 22%, transparent);
+}
+
+#state-engine-panel .se-update-btn[hidden] {
+    display: none !important;
+}
+
 @media (max-width: 560px) {
     #state-engine-panel .se-judge-btn,
     #state-engine-panel .se-clear-btn {

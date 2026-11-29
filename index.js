@@ -90,7 +90,7 @@ const DEFAULT_TIME_TEMPLATE = [
     '更新条目放在最尾端。',
 ].join('\n');
 
-let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiTemplateCustom: false, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeTemplateCustom: false, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, globalDecks: [] };
+let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiTemplateCustom: false, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeTemplateCustom: false, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, checkUpdate: true, globalDecks: [] };
 /** 合集数据改动过、还没写进角色卡。勾了「导出时自动带上」时，导出那一刻才真正写。 */
 let cardSyncDirty = false;
 let selectedDeckId = null;
@@ -2405,6 +2405,177 @@ function downloadJson(data, filename) {
     downloadText(JSON.stringify(data, null, 2), filename, 'application/json');
 }
 
+/* ------------------------------------------------------------------ 版本更新 */
+
+const REPO_SLUG = 'lizard682/sillytavern-state-engine';
+const UPDATE_CHECK_KEY = 'stateEngine.updateCheck';
+const EXT_DIR_NAME = decodeURIComponent(new URL('./', import.meta.url).pathname).split('/').filter(Boolean).pop() || 'state-engine';
+// 装在 third-party 目录时，酒馆的「更新扩展」接口够不到这里（它只认用户扩展目录）。
+const EXT_IN_THIRD_PARTY = new URL('./', import.meta.url).pathname.includes('/third-party/');
+let pendingUpdate = null;
+
+/** a > b 返回 1，a === b 返回 0，a < b 返回 -1。只比数字段，'v' 前缀忽略。 */
+function compareVersions(a, b) {
+    const parse = (text) => String(text || '').replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0);
+    const left = parse(a);
+    const right = parse(b);
+    const size = Math.max(left.length, right.length);
+    for (let index = 0; index < size; index += 1) {
+        const x = left[index] || 0;
+        const y = right[index] || 0;
+        if (x !== y) {
+            return x > y ? 1 : -1;
+        }
+    }
+    return 0;
+}
+
+/** 读自己目录下的 manifest，拿到当前装的版本号（而不是写死在代码里）。 */
+async function currentPluginVersion() {
+    try {
+        const response = await fetch(new URL('./manifest.json', import.meta.url).href, { cache: 'no-store' });
+        if (!response.ok) {
+            return '';
+        }
+        const manifest = await response.json();
+        return String(manifest?.version || '');
+    } catch {
+        return '';
+    }
+}
+
+function showUpdateBadge(version, url) {
+    pendingUpdate = { version, url: url || '' };
+    const button = document.getElementById('se-update-btn');
+    if (!button) {
+        return;
+    }
+    button.hidden = false;
+    button.disabled = false;
+    button.dataset.mode = 'update';
+    button.textContent = `↑ 可更新到 v${version}`;
+    button.title = `GitHub 上已经有 v${version}，点一下直接更新（更新完刷新页面生效）`;
+}
+
+/** 启动时查一次（一天最多一次），有新版就点亮顶栏按钮。查不到就安静地什么也不做。 */
+async function checkForUpdate() {
+    if (settings.checkUpdate === false) {
+        return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+        const cached = JSON.parse(localStorage.getItem(UPDATE_CHECK_KEY) || '{}');
+        if (cached && cached.date === today && cached.latest) {
+            const current = await currentPluginVersion();
+            if (current && compareVersions(cached.latest, current) > 0) {
+                showUpdateBadge(cached.latest, cached.url);
+            }
+            return;
+        }
+    } catch { /* 缓存坏了就当没有 */ }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const response = await fetch(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`, {
+            headers: { Accept: 'application/vnd.github+json' },
+            signal: controller.signal,
+        });
+        if (!response.ok) {
+            return;
+        }
+        const release = await response.json();
+        const latest = String(release?.tag_name || '').replace(/^v/i, '');
+        const current = await currentPluginVersion();
+        if (latest && current && compareVersions(latest, current) > 0) {
+            showUpdateBadge(latest, release?.html_url || '');
+        }
+        try {
+            localStorage.setItem(UPDATE_CHECK_KEY, JSON.stringify({ date: today, latest, url: release?.html_url || '' }));
+        } catch { /* 存不进去不影响使用 */ }
+    } catch {
+        /* 网络到不了 GitHub 就算了，下次启动再试 */
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** 点按钮：能自动更就更（酒馆自己装的扩展），不能就摆出下载页和手动命令。 */
+async function applyUpdate() {
+    const button = document.getElementById('se-update-btn');
+    if (button?.dataset.mode === 'reload') {
+        location.reload();
+        return;
+    }
+    if (!pendingUpdate) {
+        return;
+    }
+    if (EXT_IN_THIRD_PARTY) {
+        await showUpdateHelp();
+        return;
+    }
+    if (button) {
+        button.disabled = true;
+        button.textContent = '正在更新…';
+    }
+    const context = SillyTavern.getContext();
+    const headers = typeof context.getRequestHeaders === 'function' ? context.getRequestHeaders() : { 'Content-Type': 'application/json' };
+    try {
+        const response = await fetch('/api/extensions/update', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ extensionName: EXT_DIR_NAME }),
+        });
+        if (!response.ok) {
+            throw new Error(`${response.status} ${String(await response.text()).slice(0, 120)}`);
+        }
+        toast('success', `已更新到 v${pendingUpdate.version}，刷新页面生效`);
+        if (button) {
+            button.disabled = false;
+            button.dataset.mode = 'reload';
+            button.textContent = '刷新以生效';
+        }
+    } catch (error) {
+        console.warn('[state-engine] 自动更新失败', error);
+        if (button) {
+            button.disabled = false;
+            button.textContent = `↑ 可更新到 v${pendingUpdate.version}`;
+        }
+        await showUpdateHelp();
+    }
+}
+
+/**
+ * 装在 third-party 时没法一键替换文件（酒馆的更新接口只认它自己装的目录），
+ * 所以这里把「怎么手动更新」讲清楚，并给一个直达下载页的按钮。
+ */
+async function showUpdateHelp() {
+    const version = pendingUpdate?.version || '';
+    const url = pendingUpdate?.url || `https://github.com/${REPO_SLUG}/releases/latest`;
+    const body = [
+        `<p>插件装在 <code>public/scripts/extensions/third-party/</code> 里，这个位置酒馆的「更新扩展」按钮管不到，所以没法直接替你换文件。</p>`,
+        `<p>手动更新两种方式，任选一种：</p>`,
+        `<ol>`,
+        `<li>点下面的「打开下载页」，下载最新压缩包，解压后覆盖原来的 <code>state-engine</code> 文件夹（里面的聊天数据不受影响）。</li>`,
+        `<li>如果当初是用 git 克隆的：在那个文件夹里执行 <code>git pull</code>。</li>`,
+        `</ol>`,
+        version ? `<p>更新到 <b>v${version}</b> 后刷新酒馆页面即可。</p>` : '',
+    ].join('');
+
+    try {
+        const { Popup, POPUP_TYPE } = await import('/scripts/popup.js');
+        const popup = new Popup(body, POPUP_TYPE.TEXT, '', { okButton: '打开下载页', cancelButton: '知道了' });
+        const confirmed = await popup.show();
+        if (confirmed) {
+            window.open(url, '_blank', 'noopener');
+        }
+    } catch {
+        if (window.confirm(`插件装在 third-party 里，无法一键更新。\n\n要现在打开下载页吗？（更新到 v${version}）`)) {
+            window.open(url, '_blank', 'noopener');
+        }
+    }
+}
+
 /**
  * 给「其他 AI」看的合集编写说明书：把格式、字段、写法建议和一份能直接导入的示例
  * 打包成一篇 Markdown，用户丢给别的模型就能让它照着写合集。
@@ -3315,6 +3486,7 @@ function buildPanel() {
                         <input type="checkbox" id="se-auto-card-sync"><span>随卡导出</span>
                     </label>
                     <button type="button" class="menu_button" data-action="open-settings" title="跳到插件设置（AI 模板、插入深度、公共合集库）">设置</button>
+                    <button type="button" class="menu_button se-update-btn" id="se-update-btn" data-action="apply-update" hidden></button>
                     <input type="file" id="se-file" accept=".json,application/json" multiple hidden>
                 </div>
             </div>
@@ -3963,6 +4135,8 @@ function bindPanelEvents() {
                 settingsBlock.open = true;
                 settingsBlock.scrollIntoView({ block: 'center', behavior: 'smooth' });
             }
+        } else if (action === 'apply-update') {
+            applyUpdate();
         } else if (action === 'clear-current') {
             const store = getStore();
             const deck = store?.decks.find((item) => item.id === deckId);
@@ -4448,6 +4622,8 @@ export async function init() {
         }
         bindPanelEvents();
         installCardExportHook();
+        // 启动后安静地问一次 GitHub 有没有新版本；有就点亮顶栏按钮。
+        setTimeout(() => { checkForUpdate().catch(() => {}); }, 6000);
         const autoSyncBox = document.getElementById('se-auto-card-sync');
         if (autoSyncBox) {
             autoSyncBox.checked = settings.autoCardSync === true;
