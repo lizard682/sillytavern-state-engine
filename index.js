@@ -3730,7 +3730,7 @@ function buildPanel() {
                             <button type="button" class="menu_button" data-action="copy-recovery">复制</button>
                         </div>
                     </div>
-                    <div class="se-hint">锁只挡住界面：懂技术的人仍能从浏览器控制台或聊天文件里翻到合集内容。它防的是「打开插件顺手看一眼」的玩家，不是加密。</div>
+                    <div class="se-hint">锁只挡住界面，不影响插件本身的运作：抽取、注入、计时、冷却、AI 标记照常，只是你看不到面板。懂技术的人仍能从浏览器控制台或聊天文件里翻到合集内容——它防的是「打开插件顺手看一眼」的玩家，不是加密。</div>
                 </div>
                 <div class="se-set-group">
                     <div class="se-section-title">随卡导出</div>
