@@ -1773,3 +1773,32 @@
     opacity: 0.55;
     line-height: 1.5;
 }
+
+#state-engine-panel .se-lock-recovery {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+#state-engine-panel .se-lock-recovery[hidden] {
+    display: none !important;
+}
+
+#state-engine-panel .se-link-btn {
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--SmartThemeEmColor, rgba(200, 200, 200, 0.7));
+    font-size: 12px;
+    text-decoration: underline dashed;
+    cursor: pointer;
+}
+
+#state-engine-panel .se-link-btn:hover {
+    color: var(--SmartThemeBodyColor);
+}

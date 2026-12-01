@@ -3482,19 +3482,52 @@ async function unlockPanel(password) {
     return true;
 }
 
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** 恢复码：16 位，分成 4 组，去掉 I/O/0/1 这类容易抄错的字符。 */
+function randomRecoveryCode() {
+    const bytes = new Uint8Array(16);
+    if (globalThis.crypto?.getRandomValues) {
+        globalThis.crypto.getRandomValues(bytes);
+    } else {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    const chars = Array.from(bytes, (b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length]);
+    return [0, 4, 8, 12].map((start) => chars.slice(start, start + 4).join('')).join('-');
+}
+
+function normalizeRecoveryCode(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
 async function setPanelLock(password, hint) {
     const salt = randomLockSalt();
     const algo = globalThis.crypto?.subtle ? 'sha256' : 'fnv';
+    const recovery = randomRecoveryCode();
+    const recoverySalt = randomLockSalt();
     settings.panelLock = {
         enabled: true,
         algo,
         salt,
         hash: await hashPanelPassword(password, salt, algo),
+        recoverySalt,
+        recoveryHash: await hashPanelPassword(normalizeRecoveryCode(recovery), recoverySalt, algo),
         hint: String(hint || '').trim(),
     };
     // 设置者本人保持解锁，否则一上锁自己也被关在门外。
     try { sessionStorage.setItem(UNLOCK_SESSION_KEY, '1'); } catch { /* ignore */ }
     saveSettings();
+    return recovery;
+}
+
+/** 用恢复码解除锁：恢复码正确就整个清掉锁（数据没加密，清锁即可恢复访问），再让作者重设密码。 */
+async function unlockByRecovery(code) {
+    const cfg = panelLockConfig();
+    if (!cfg || !cfg.recoveryHash) return false;
+    const hash = await hashPanelPassword(normalizeRecoveryCode(code), cfg.recoverySalt, cfg.algo);
+    if (hash !== cfg.recoveryHash) return false;
+    clearPanelLock();
+    return true;
 }
 
 function clearPanelLock() {
@@ -3582,6 +3615,11 @@ function buildPanel() {
                         <button type="button" class="menu_button" data-action="unlock">解锁</button>
                     </div>
                     <div class="se-lock-tip">这是作者设的锁，用来防止提前看到剧本。忘了密码请找作者。</div>
+                    <div id="se-lock-recovery" class="se-lock-recovery" hidden>
+                        <input id="se-lock-recovery-input" class="text_pole se-lock-input" type="text" placeholder="输入恢复码，例如 ABCD-EFGH-JKLM-NPQR" autocomplete="off" spellcheck="false">
+                        <button type="button" class="menu_button" data-action="unlock-recovery">用恢复码解除锁</button>
+                    </div>
+                    <button type="button" class="se-link-btn" data-action="show-recovery">忘了密码？用恢复码</button>
                 </div>
             </div>
             <div class="se-app">
@@ -3684,6 +3722,13 @@ function buildPanel() {
                     <div class="se-global-actions">
                         <button type="button" class="menu_button" data-action="set-panel-lock">设置密码并上锁</button>
                         <button type="button" class="menu_button" data-action="clear-panel-lock">解除锁</button>
+                    </div>
+                    <div id="se-lock-recovery-box" class="se-lock-recovery" hidden>
+                        <div class="se-hint">恢复码只显示这一次，请抄下来单独保存（忘了密码时用它解锁）：</div>
+                        <div class="se-global-actions">
+                            <code id="se-lock-recovery-code" class="se-deck-id"></code>
+                            <button type="button" class="menu_button" data-action="copy-recovery">复制</button>
+                        </div>
                     </div>
                     <div class="se-hint">锁只挡住界面：懂技术的人仍能从浏览器控制台或聊天文件里翻到合集内容。它防的是「打开插件顺手看一眼」的玩家，不是加密。</div>
                 </div>
@@ -4317,13 +4362,52 @@ function bindPanelEvents() {
                 toast('warning', '两次输入的密码不一样。');
                 return;
             }
-            await setPanelLock(pwd, hint);
+            const recovery = await setPanelLock(pwd, hint);
             const pwdInput = root.querySelector('#se-lock-password');
             const pwd2Input = root.querySelector('#se-lock-password2');
             if (pwdInput) pwdInput.value = '';
             if (pwd2Input) pwd2Input.value = '';
             renderPanel(true);
-            toast('success', '已上锁：下次打开面板要输密码');
+            const recoveryBox = root.querySelector('#se-lock-recovery-box');
+            const recoveryCode = root.querySelector('#se-lock-recovery-code');
+            if (recoveryBox && recoveryCode && recovery) {
+                recoveryCode.textContent = recovery;
+                recoveryBox.hidden = false;
+                recoveryBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            }
+            toast('success', '已上锁。恢复码只显示这一次，请立刻抄下来');
+        } else if (action === 'copy-recovery') {
+            const text = root.querySelector('#se-lock-recovery-code')?.textContent || '';
+            if (!text) return;
+            try {
+                await navigator.clipboard.writeText(text);
+                toast('success', '恢复码已复制');
+            } catch {
+                window.prompt('恢复码（手动复制）：', text);
+            }
+        } else if (action === 'show-recovery') {
+            const box = root.querySelector('#se-lock-recovery');
+            if (box) {
+                box.hidden = !box.hidden;
+                if (!box.hidden) root.querySelector('#se-lock-recovery-input')?.focus();
+            }
+        } else if (action === 'unlock-recovery') {
+            const code = String(root.querySelector('#se-lock-recovery-input')?.value || '');
+            if (!code.trim()) {
+                toast('warning', '先输入恢复码。');
+                return;
+            }
+            if (await unlockByRecovery(code)) {
+                toast('success', '恢复码有效，锁已解除。请重新设置密码。');
+                renderPanel(true);
+            } else {
+                toast('error', '恢复码不对。');
+                const input = root.querySelector('#se-lock-recovery-input');
+                if (input) {
+                    input.value = '';
+                    input.focus();
+                }
+            }
         } else if (action === 'clear-panel-lock') {
             if (!panelLockConfig()) {
                 toast('info', '现在没有锁。');
@@ -4381,6 +4465,10 @@ function bindPanelEvents() {
         if (event.target?.id === 'se-lock-input') {
             event.preventDefault();
             root.querySelector('[data-action="unlock"]')?.click();
+        }
+        if (event.target?.id === 'se-lock-recovery-input') {
+            event.preventDefault();
+            root.querySelector('[data-action="unlock-recovery"]')?.click();
         }
     });
 
