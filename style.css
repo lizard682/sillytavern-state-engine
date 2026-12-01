@@ -1706,3 +1706,70 @@
 #state-engine-panel .se-fatigue-block .se-hint {
     grid-column: 1 / -1;
 }
+
+/* ---------- 面板锁 ---------- */
+#state-engine-panel .se-app {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#state-engine-panel .se-lock {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+#state-engine-panel .se-lock[hidden] {
+    display: none !important;
+}
+
+#state-engine-panel .se-lock-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(360px, 100%);
+    padding: 20px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--SmartThemeBlurTintColor) 70%, transparent);
+}
+
+#state-engine-panel .se-lock-title {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+#state-engine-panel .se-lock-hint {
+    font-size: 13px;
+    opacity: 0.75;
+}
+
+#state-engine-panel .se-lock-hint[hidden] {
+    display: none !important;
+}
+
+#state-engine-panel .se-lock-input {
+    min-height: 40px;
+    font-size: 15px;
+}
+
+#state-engine-panel .se-lock-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+#state-engine-panel .se-lock-actions .menu_button {
+    min-height: 36px;
+    min-width: 88px;
+}
+
+#state-engine-panel .se-lock-tip {
+    font-size: 12px;
+    opacity: 0.55;
+    line-height: 1.5;
+}

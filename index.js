@@ -90,7 +90,7 @@ const DEFAULT_TIME_TEMPLATE = [
     '更新条目放在最尾端。',
 ].join('\n');
 
-let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiTemplateCustom: false, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeTemplateCustom: false, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, checkUpdate: true, globalDecks: [] };
+let settings = { enabled: true, aiTemplate: DEFAULT_AI_TEMPLATE, aiTemplateCustom: false, aiDepth: 4, timeTemplate: DEFAULT_TIME_TEMPLATE, timeTemplateCustom: false, timeDepth: 4, autoCardSync: false, applyMvuPatches: true, checkUpdate: true, globalDecks: [], panelLock: null };
 /** 合集数据改动过、还没写进角色卡。勾了「导出时自动带上」时，导出那一刻才真正写。 */
 let cardSyncDirty = false;
 let selectedDeckId = null;
@@ -3413,6 +3413,96 @@ function renderEditor(store) {
     }
 }
 
+const UNLOCK_SESSION_KEY = 'stateEngine.unlocked';
+
+function panelLockConfig() {
+    const cfg = settings.panelLock;
+    return cfg && cfg.enabled === true && typeof cfg.hash === 'string' && cfg.hash ? cfg : null;
+}
+
+function isPanelLocked() {
+    if (!panelLockConfig()) return false;
+    try {
+        return sessionStorage.getItem(UNLOCK_SESSION_KEY) !== '1';
+    } catch {
+        return true;
+    }
+}
+
+function randomLockSalt() {
+    const bytes = new Uint8Array(12);
+    if (globalThis.crypto?.getRandomValues) {
+        globalThis.crypto.getRandomValues(bytes);
+    } else {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPanelPassword(password, salt, algo) {
+    const text = `${salt}\u0000${password}`;
+    if (algo === 'sha256' && globalThis.crypto?.subtle) {
+        const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    // 用内网地址（非 https/localhost）访问时没有 crypto.subtle，退回内置的双路 FNV-1a。
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 + code, 0x85ebca6b) >>> 0;
+    }
+    return `fnv-${h1.toString(16)}-${h2.toString(16)}`;
+}
+
+/** 上锁时把内容整个藏起来，并且不渲染——避免合集留在 DOM 里被一眼看到。 */
+function applyPanelLockState(root) {
+    const locked = isPanelLocked();
+    const lock = root.querySelector('#se-lock');
+    const app = root.querySelector('.se-app');
+    if (lock) lock.hidden = !locked;
+    if (app) app.style.display = locked ? 'none' : '';
+    if (locked) {
+        const hint = root.querySelector('#se-lock-hint');
+        if (hint) {
+            hint.textContent = panelLockConfig()?.hint || '';
+            hint.hidden = !hint.textContent;
+        }
+    }
+    return locked;
+}
+
+async function unlockPanel(password) {
+    const cfg = panelLockConfig();
+    if (!cfg) return true;
+    const hash = await hashPanelPassword(String(password || ''), cfg.salt, cfg.algo);
+    if (hash !== cfg.hash) return false;
+    try { sessionStorage.setItem(UNLOCK_SESSION_KEY, '1'); } catch { /* 无痕模式等情况下拿不到 sessionStorage */ }
+    return true;
+}
+
+async function setPanelLock(password, hint) {
+    const salt = randomLockSalt();
+    const algo = globalThis.crypto?.subtle ? 'sha256' : 'fnv';
+    settings.panelLock = {
+        enabled: true,
+        algo,
+        salt,
+        hash: await hashPanelPassword(password, salt, algo),
+        hint: String(hint || '').trim(),
+    };
+    // 设置者本人保持解锁，否则一上锁自己也被关在门外。
+    try { sessionStorage.setItem(UNLOCK_SESSION_KEY, '1'); } catch { /* ignore */ }
+    saveSettings();
+}
+
+function clearPanelLock() {
+    settings.panelLock = null;
+    try { sessionStorage.removeItem(UNLOCK_SESSION_KEY); } catch { /* ignore */ }
+    saveSettings();
+}
+
 function renderPanel(force = false) {
     const root = document.getElementById(PANEL_ID);
     if (!root) {
@@ -3420,6 +3510,10 @@ function renderPanel(force = false) {
     }
     // 面板关着就别重建 DOM：几百个条目重建一次，用户看不见，但页面会卡。
     if (!force && !root.classList.contains('openDrawer')) {
+        return;
+    }
+    // 上锁时只留密码框，内容一律不渲染。
+    if (applyPanelLockState(root)) {
         return;
     }
     const store = getStore();
@@ -3451,6 +3545,10 @@ function renderPanel(force = false) {
     if (applyPatchesInput) {
         applyPatchesInput.checked = settings.applyMvuPatches !== false;
     }
+    const panelLockInput = root.querySelector('#se-panel-lock');
+    if (panelLockInput) {
+        panelLockInput.checked = panelLockConfig() !== null;
+    }
     const autoCardSyncInput = root.querySelector('#se-auto-card-sync');
     if (autoCardSyncInput) {
         autoCardSyncInput.checked = settings.autoCardSync === true;
@@ -3475,6 +3573,18 @@ function renderPanel(force = false) {
 function buildPanel() {
     return `
         <div id="${PANEL_ID}" class="drawer-content closedDrawer">
+            <div id="se-lock" class="se-lock" hidden>
+                <div class="se-lock-card">
+                    <div class="se-lock-title">状态引擎 · 已上锁</div>
+                    <div id="se-lock-hint" class="se-lock-hint"></div>
+                    <input id="se-lock-input" class="text_pole se-lock-input" type="password" placeholder="输入密码" autocomplete="off" spellcheck="false">
+                    <div class="se-lock-actions">
+                        <button type="button" class="menu_button" data-action="unlock">解锁</button>
+                    </div>
+                    <div class="se-lock-tip">这是作者设的锁，用来防止提前看到剧本。忘了密码请找作者。</div>
+                </div>
+            </div>
+            <div class="se-app">
             <div class="se-head">
                 <div class="se-title">状态引擎</div>
                 <div class="se-head-actions">
@@ -3554,6 +3664,30 @@ function buildPanel() {
                     <div class="se-hint">没装 MVU 时勾上它，时间这类变量才会真的变；装了 MVU 就关掉，免得两边同时写。插件只负责把 JSONPatch 写进变量，不做别的判断。</div>
                 </div>
                 <div class="se-set-group">
+                    <div class="se-section-title">面板锁</div>
+                    <label class="se-check se-check-wide">
+                        <input type="checkbox" id="se-panel-lock">
+                        <span>打开面板要先输密码（防止玩家提前看到剧本）</span>
+                    </label>
+                    <label class="se-field">
+                        <span>密码（至少 4 位）</span>
+                        <input id="se-lock-password" type="password" class="text_pole" autocomplete="new-password" spellcheck="false">
+                    </label>
+                    <label class="se-field">
+                        <span>再输一次</span>
+                        <input id="se-lock-password2" type="password" class="text_pole" autocomplete="new-password" spellcheck="false">
+                    </label>
+                    <label class="se-field">
+                        <span>给玩家的提示（选填，别剧透）</span>
+                        <input id="se-lock-hint-input" type="text" class="text_pole" placeholder="例如：问作者要密码">
+                    </label>
+                    <div class="se-global-actions">
+                        <button type="button" class="menu_button" data-action="set-panel-lock">设置密码并上锁</button>
+                        <button type="button" class="menu_button" data-action="clear-panel-lock">解除锁</button>
+                    </div>
+                    <div class="se-hint">锁只挡住界面：懂技术的人仍能从浏览器控制台或聊天文件里翻到合集内容。它防的是「打开插件顺手看一眼」的玩家，不是加密。</div>
+                </div>
+                <div class="se-set-group">
                     <div class="se-section-title">随卡导出</div>
                     <div class="se-hint">勾上顶栏的「随卡导出」后，导出角色卡时会自动带上绑定到这张卡的合集（以及和它们有关联的合集）；导出完成会把本地卡的开场白恢复原样。</div>
                 </div>
@@ -3586,6 +3720,7 @@ function buildPanel() {
                     <pre id="se-inject-preview"></pre>
                 </details>
             </details>
+            </div>
         </div>`;
 }
 
@@ -3985,6 +4120,22 @@ function bindPanelEvents() {
             settings.applyMvuPatches ? '插件会自己应用 AI 的变量更新块' : '插件不再改变量，交给卡里的 MVU');
     });
 
+    root.querySelector('#se-panel-lock')?.addEventListener('change', (event) => {
+        if (event.target.checked === true) {
+            if (!panelLockConfig()) {
+                // 只是勾了开关但还没设密码：先撤回去，等「设置密码并上锁」再真正启用。
+                event.target.checked = false;
+                toast('info', '先在下面填两次密码，再点「设置密码并上锁」。');
+            }
+            return;
+        }
+        if (panelLockConfig()) {
+            clearPanelLock();
+            renderPanel(true);
+            toast('info', '面板锁已关闭');
+        }
+    });
+
     root.querySelector('#se-auto-card-sync')?.addEventListener('change', (event) => {
         settings.autoCardSync = event.target.checked === true;
         saveSettings();
@@ -4026,7 +4177,7 @@ function bindPanelEvents() {
         });
     }
 
-    root.addEventListener('click', (event) => {
+    root.addEventListener('click', async (event) => {
         // 点合集前面的启用勾选时，不要顺带把这一项选中（否则会重绘，勾选状态又被打回）。
         if (event.target.closest('.se-deck-toggle')) {
             return;
@@ -4135,6 +4286,55 @@ function bindPanelEvents() {
                 settingsBlock.open = true;
                 settingsBlock.scrollIntoView({ block: 'center', behavior: 'smooth' });
             }
+        } else if (action === 'unlock') {
+            const input = root.querySelector('#se-lock-input');
+            const password = String(input?.value || '');
+            if (!password) {
+                toast('warning', '先输入密码。');
+                return;
+            }
+            if (await unlockPanel(password)) {
+                if (input) input.value = '';
+                applyPanelLockState(root);
+                renderPanel(true);
+                toast('success', '已解锁');
+            } else {
+                toast('error', '密码不对。');
+                if (input) {
+                    input.value = '';
+                    input.focus();
+                }
+            }
+        } else if (action === 'set-panel-lock') {
+            const pwd = String(root.querySelector('#se-lock-password')?.value || '');
+            const pwd2 = String(root.querySelector('#se-lock-password2')?.value || '');
+            const hint = String(root.querySelector('#se-lock-hint-input')?.value || '');
+            if (pwd.length < 4) {
+                toast('warning', '密码至少 4 位。');
+                return;
+            }
+            if (pwd !== pwd2) {
+                toast('warning', '两次输入的密码不一样。');
+                return;
+            }
+            await setPanelLock(pwd, hint);
+            const pwdInput = root.querySelector('#se-lock-password');
+            const pwd2Input = root.querySelector('#se-lock-password2');
+            if (pwdInput) pwdInput.value = '';
+            if (pwd2Input) pwd2Input.value = '';
+            renderPanel(true);
+            toast('success', '已上锁：下次打开面板要输密码');
+        } else if (action === 'clear-panel-lock') {
+            if (!panelLockConfig()) {
+                toast('info', '现在没有锁。');
+                return;
+            }
+            if (!window.confirm('解除锁之后，任何人打开面板都能看到合集内容。继续？')) {
+                return;
+            }
+            clearPanelLock();
+            renderPanel(true);
+            toast('success', '已解锁并取消面板锁');
         } else if (action === 'apply-update') {
             applyUpdate();
         } else if (action === 'clear-current') {
@@ -4171,6 +4371,17 @@ function bindPanelEvents() {
         panel?.querySelectorAll('.se-require-row').forEach((row) => {
             row.hidden = Boolean(query) && !(row.dataset.search || '').includes(query);
         });
+    });
+
+    // 密码框里按回车 = 点「解锁」。
+    root.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') {
+            return;
+        }
+        if (event.target?.id === 'se-lock-input') {
+            event.preventDefault();
+            root.querySelector('[data-action="unlock"]')?.click();
+        }
     });
 
     root.addEventListener('change', (event) => {
