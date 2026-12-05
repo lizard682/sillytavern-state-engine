@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { validatePack, serializePack, normalizeKeywords, DEFAULT_TRIGGER, PACK_SCHEMA } from '../src/pack.js';
 import { createState, drawDeck, drawDeckTree, deckState, clearDeckHistory, pickWithRng, syncTurn, expireIfDue, endHold, activeLockDeck, deckExhausted, availableItems, applyCompose, applyInitial, holdActive, effectiveWeight, applyFatigueOnHit, captureFrame, restoreFrame, parseGameDay, gameDayFromVariables } from '../src/state.js';
 import { createRng, hashSeed } from '../src/rng.js';
-import { buildDirectorPrompt } from '../src/inject.js';
+import { buildDirectorPrompt, compileDeckText } from '../src/inject.js';
 import { applyJsonPatch, extractPatches } from '../src/jsonpatch.js';
 
 let passed = 0;
@@ -1270,6 +1270,20 @@ test('[变量更新] 路径首段是 stat_data 时会剥掉，且能新建不存
     const root = {};
     assert.equal(applyJsonPatch(root, [{ op: 'add', path: '/stat_data/状态引擎时间/日期', value: '第 1 天' }]), 1);
     assert.equal(root.状态引擎时间.日期, '第 1 天');
+});
+
+test('[图片] 图片地址不进提示词，勾了「只显示图片」的条目文本也不进', () => {
+    const deck = { id: 'img-deck', name: '图片测试', binding: { type: 'none' } };
+    const items = [
+        { id: 'a', name: 'A', text: '纯文本', image: '', imageOnly: false },
+        { id: 'b', name: 'B', text: '带图的文本', image: 'https://example.com/y.png', imageOnly: false },
+        { id: 'c', name: 'C', text: '纯图片条目', image: 'https://example.com/z.png', imageOnly: true },
+    ];
+    const out = compileDeckText(deck, items);
+    assert.equal(out.includes('带图的文本'), true);
+    assert.equal(out.includes('https://example.com'), false);
+    assert.equal(out.includes('纯图片条目'), false);
+    assert.equal(compileDeckText(deck, [items[2]]), '');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

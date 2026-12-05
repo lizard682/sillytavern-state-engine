@@ -310,7 +310,7 @@ export function normalizeFatigue(raw) {
 export function normalizeItem(raw, index = 0) {
     if (typeof raw === 'string') {
         const text = raw.trim();
-        return { id: `item-${index + 1}`, name: text, text, weight: 1, enabled: true, once: false, initial: false, requires: [], excludes: [], excludeSiblings: false, cooldown: null, hold: null, fatigue: null };
+        return { id: `item-${index + 1}`, name: text, text, weight: 1, enabled: true, once: false, initial: false, requires: [], excludes: [], excludeSiblings: false, cooldown: null, hold: null, fatigue: null, image: '', imageOnly: false };
     }
     if (!isPlainObject(raw)) {
         return null;
@@ -346,6 +346,10 @@ export function normalizeItem(raw, index = 0) {
         hold: isPlainObject(raw.hold) ? normalizeHold(raw.hold) : null,
         // 动态权重（疲劳 / 增益）。没设就是普通权重。
         fatigue: normalizeFatigue(raw.fatigue),
+        // 图片地址：抽中后只用于显示，不写进发给 AI 的内容。
+        image: asString(raw.image).trim(),
+        // 只显示图片、把文本也一起藏起来不给 AI（纯图片素材用）。
+        imageOnly: raw.imageOnly === true,
     };
 }
 
@@ -468,6 +472,8 @@ export function serializePack(pack) {
             ...(Number.isFinite(Number(item.cooldown)) && item.cooldown !== null ? { cooldown: item.cooldown } : {}),
             ...(isPlainObject(item.hold) ? { hold: normalizeHold(item.hold) } : {}),
             ...(item.fatigue ? { fatigue: normalizeFatigue(item.fatigue) } : {}),
+            ...(item.image ? { image: item.image } : {}),
+            ...(item.imageOnly === true ? { imageOnly: true } : {}),
         })),
     };
 }

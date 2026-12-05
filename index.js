@@ -51,6 +51,7 @@ import {
     activeLockDeck,
     availableItems,
     currentGameDay,
+    currentImages,
     deckExhausted,
     endHold,
     expireIfDue,
@@ -244,6 +245,8 @@ function normalizeDeckShape(deck) {
             item.enabled = item.enabled !== false;
             item.excludeSiblings = item.excludeSiblings === true;
             item.initial = item.initial === true;
+            item.image = typeof item.image === 'string' ? item.image.trim() : '';
+            item.imageOnly = item.imageOnly === true;
             const ownCooldown = Number(item.cooldown);
             item.cooldown = Number.isFinite(ownCooldown) && item.cooldown !== null && item.cooldown !== '' ? Math.max(0, Math.floor(ownCooldown)) : null;
             // 条目自己的持续时长：没设就是 null（跟随合集）。
@@ -2357,6 +2360,10 @@ function setItemField(deckId, itemId, field, value) {
                 ? value === true || value === 'true'
                 : field === 'cooldown'
                     ? (String(value ?? '').trim() === '' ? null : Math.max(0, Math.floor(Number(value) || 0)))
+                    : field === 'image'
+                    ? String(value ?? '').trim()
+                    : field === 'imageOnly'
+                    ? value === true || value === 'true'
                     : field === 'requires'
                 ? normalizeRequires(value)
                 : field === 'excludes'
@@ -2383,6 +2390,54 @@ function setItemField(deckId, itemId, field, value) {
             }
         }
     }
+    if (field === 'image') {
+        // 填了地址才显示「只显示图片」那个勾选。
+        const row = [...document.querySelectorAll('#se-editor .se-item-row')]
+            .find((node) => node.dataset.item === itemId);
+        row?.querySelector('.se-item-image-only')?.toggleAttribute('hidden', !item.image);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 抽中图片的对外接口
+// ---------------------------------------------------------------------------
+
+/**
+ * 给创作者用的只读接口：window.StateEngine
+ * 只读、不改任何状态，可以安全地被 Tavern Helper 脚本或正则联动调用。
+ */
+function publishStateEngineApi() {
+    if (!globalThis.StateEngine) {
+        globalThis.StateEngine = {
+            version: 0,
+            getDeck(deckId) {
+                const store = getStore();
+                const deck = store?.decks.find((item) => item.id === deckId);
+                if (!deck) {
+                    return null;
+                }
+                const items = currentItems(store.state, deck);
+                return {
+                    id: deck.id,
+                    name: deck.name,
+                    current: items.map((item) => ({ id: item.id, name: item.name, text: item.text, image: item.image || '' })),
+                    images: currentImages(store.state, deck),
+                };
+            },
+            getCurrent(deckId) {
+                return this.getDeck(deckId)?.current || [];
+            },
+            getImages(deckId) {
+                return this.getDeck(deckId)?.images.map((item) => item.image) || [];
+            },
+            decks() {
+                const store = getStore();
+                return store ? store.decks.map((deck) => ({ id: deck.id, name: deck.name })) : [];
+            },
+        };
+    }
+    globalThis.StateEngine.version = 1;
+    publishStateEngineApi.ready = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -3058,6 +3113,14 @@ function renderItems(deck, store) {
                 <label class="se-check se-check-wide">
                     <input type="checkbox" data-item-field="excludeSiblings" ${item.excludeSiblings ? 'checked' : ''}>
                     <span>排除本合集的其它条目（同合集里只要先出现过别的条目，这条就永久不进池）</span>
+                </label>
+                <label class="se-field se-item-image-row">
+                    <span>图片地址（只用来显示，不会发给 AI）</span>
+                    <input type="text" class="text_pole" data-item-field="image" value="${escapeHtml(item.image || '')}" placeholder="https://… 或 /user/images/… 或 data:image/…" title="抽中这一条时，图片会记在 current 里，可用 JS / 正则读取并显示；地址本身不进提示词">
+                </label>
+                <label class="se-check se-check-wide se-item-image-only" ${item.image ? '' : 'hidden'}>
+                    <input type="checkbox" data-item-field="imageOnly" ${item.imageOnly ? 'checked' : ''}>
+                    <span>只显示图片：这一条的文本也不发给 AI（纯图片素材用）</span>
                 </label>
                 <label class="se-check se-check-wide se-item-cooldown-row">
                     <span>这条自己的冷却（轮）</span>
@@ -4921,6 +4984,7 @@ export async function init() {
         }
         bindPanelEvents();
         installCardExportHook();
+        publishStateEngineApi();
         // 启动后安静地问一次 GitHub 有没有新版本；有就点亮顶栏按钮。
         setTimeout(() => { checkForUpdate().catch(() => {}); }, 6000);
         const autoSyncBox = document.getElementById('se-auto-card-sync');

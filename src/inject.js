@@ -21,13 +21,15 @@ export function promptKey(deckId) {
 /** 只把条目的内容拼起来，不套任何模板。绑定角色时标题带上角色名。
  *  rendered 是「组合」之后的文本（按条目 id），没有就退回条目原文。 */
 export function compileDeckText(deck, items, rendered = {}) {
-    if (!items || items.length === 0) {
+    // 纯图片条目（勾了「只显示图片」且确实有图）不进提示词：图片地址不发给 AI，文本也不发。
+    const usable = (items || []).filter((item) => !(item.imageOnly === true && item.image));
+    if (usable.length === 0) {
         return '';
     }
     const binding = deck.binding || {};
     const owner = binding.type !== 'none' ? String(binding.name || '').trim() : '';
     const head = owner ? `【${owner}·${deck.name}】` : `【${deck.name}】`;
-    const body = items
+    const body = usable
         .map((item) => String((rendered && rendered[item.id]) ?? item.text ?? ''))
         .join('\n');
     return `${head}\n${body}`;

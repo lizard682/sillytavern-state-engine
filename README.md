@@ -217,6 +217,37 @@ SillyTavern/public/scripts/extensions/third-party/state-engine/
 
 **上锁不影响插件本身**：抽取、注入、计时、冷却、AI 标记、楼层自动都照常跑，只是你看不到面板。它是「防窥」，不是加密——懂技术的人仍能从控制台或聊天文件里翻到内容。
 
+## 抽中图片：显示给玩家，但不发给 AI
+
+条目可以带一张图。展开条目，在「图片地址」里填 URL（网图、`/user/images/…` 本地图、`data:image/…` 都行）。
+
+抽中之后：
+
+- **图片地址不会写进提示词**，AI 完全不知道有图。
+- 图的地址记在「这一轮抽中了什么」里，可以用下面的接口读到，自己决定怎么显示。
+- 如果这一条是纯图片素材（比如一张立绘、一张场景图，没有想给 AI 的文字），勾上 **「只显示图片」**——这条的文本也不进提示词。
+
+### 读取接口
+
+浏览器控制台、Tavern Helper 脚本、正则注入的模板里都能用：
+
+```js
+StateEngine.decks()                    // 全部合集：[{ id, name }]
+StateEngine.getDeck('outfit-demo')     // { id, name, current: [...], images: [...] }
+StateEngine.getCurrent('outfit-demo')  // 当前抽中的条目：[{ id, name, text, image }]
+StateEngine.getImages('outfit-demo')   // 当前抽中的图片地址：['https://…']
+```
+
+`current` 里每条都带 `image` 字段（没图就是空字符串），所以只用一个方法也能拿到图和文本。
+
+一个最小用法（在楼层的正则替换里）：
+
+```html
+<img src="{{getvar::StateEngine_image}}" style="max-width:100%">
+```
+
+具体怎么把地址接到消息里，取决于你用的前端方案——插件只负责把「这一轮抽到了什么图」摆出来。
+
 ## 数据存在哪
 
 每份聊天自己的数据，存在 `chatMetadata.stateEngine` 里，跟着聊天走。换聊天、换角色不会串。

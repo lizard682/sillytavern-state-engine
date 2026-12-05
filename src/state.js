@@ -244,6 +244,16 @@ export function currentItems(state, deck) {
 }
 
 /**
+ * 当前抽中的条目里带的图片。
+ * 只是显示用，不参与注入——图片地址永远不写进发给 AI 的内容。
+ */
+export function currentImages(state, deck) {
+    return currentItems(state, deck)
+        .filter((item) => item.image)
+        .map((item) => ({ id: item.id, name: item.name, image: item.image }));
+}
+
+/**
  * 抽一个合集。
  * options: { force, cause }
  * 返回 { changed, items, ids, cause, fallback }
